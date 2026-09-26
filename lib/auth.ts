@@ -1,6 +1,8 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
 import Nodemailer from "next-auth/providers/nodemailer";
 import Resend from "next-auth/providers/resend";
+import Credentials from "next-auth/providers/credentials";
+import { createHash, timingSafeEqual } from "crypto";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/db/client";
 import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
@@ -20,10 +22,40 @@ const smtpServer = process.env.EMAIL_SERVER;
  */
 export const EMAIL_PROVIDER_ID = smtpServer ? "nodemailer" : "resend";
 
+// Single-owner instances can skip email entirely: with ADMIN_PASSWORD set, the
+// login form takes one password and signs in as ADMIN_EMAIL.
+const adminPassword = process.env.ADMIN_PASSWORD;
+const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+export const PASSWORD_LOGIN = Boolean(adminPassword);
+
+function passwordMatches(candidate: string): boolean {
+  if (!adminPassword) return false;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(candidate), digest(adminPassword));
+}
+
+const passwordProvider = Credentials({
+  credentials: { password: {} },
+  async authorize(credentials) {
+    if (!adminEmail || !passwordMatches(String(credentials?.password ?? ""))) {
+      return null;
+    }
+    const user = await prisma.user.upsert({
+      where: { email: adminEmail },
+      update: {},
+      create: { email: adminEmail },
+    });
+    await ensureWorkspaceForUser(user.id, user.email);
+    return { id: user.id, email: user.email };
+  },
+});
+
 export const authConfig = {
   adapter: PrismaAdapter(prisma as unknown as AdapterPrismaClient),
   providers: [
-    smtpServer
+    PASSWORD_LOGIN
+      ? passwordProvider
+      : smtpServer
       ? Nodemailer({ server: smtpServer, from: emailFrom })
       : Resend({
           apiKey: process.env.RESEND_API_KEY ?? "missing-resend-api-key",
@@ -36,9 +68,9 @@ export const authConfig = {
     async signIn({ user }) {
       return isEmailAllowedToSignIn(user?.email);
     },
-    async session({ session, user }) {
+    async session({ session, user, token }) {
       if (session.user) {
-        session.user.id = user.id;
+        session.user.id = user?.id ?? token?.sub ?? "";
       }
       return session;
     },
@@ -55,7 +87,8 @@ export const authConfig = {
     verifyRequest: "/verify-request",
   },
   session: {
-    strategy: "database",
+    // Credentials sign-in cannot create database sessions.
+    strategy: PASSWORD_LOGIN ? "jwt" : "database",
   },
   trustHost: true,
   secret: process.env.NEXTAUTH_SECRET,

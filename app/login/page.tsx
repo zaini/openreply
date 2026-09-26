@@ -1,4 +1,6 @@
-import { EMAIL_PROVIDER_ID, signIn } from "@/lib/auth";
+import { AuthError } from "next-auth";
+import { redirect } from "next/navigation";
+import { EMAIL_PROVIDER_ID, PASSWORD_LOGIN, signIn } from "@/lib/auth";
 import { getI18n } from "@/lib/i18n/server";
 import { getCampaignTemplate } from "@/lib/templates/campaign-templates";
 import { DemoNotice } from "@/components/demo-notice";
@@ -20,6 +22,7 @@ export default async function LoginPage({
 }: {
   searchParams: Promise<{
     checkEmail?: string;
+    error?: string;
     callbackUrl?: string;
     template?: string;
   }>;
@@ -61,6 +64,19 @@ export default async function LoginPage({
     : null;
   const callbackUrl = params.callbackUrl ?? templateCallbackUrl ?? "/dashboard";
 
+  async function signInWithPassword(formData: FormData) {
+    "use server";
+    try {
+      await signIn("credentials", {
+        password: String(formData.get("password") ?? ""),
+        redirectTo: callbackUrl,
+      });
+    } catch (error) {
+      if (error instanceof AuthError) redirect("/login?error=1");
+      throw error;
+    }
+  }
+
   async function sendMagicLink(formData: FormData) {
     "use server";
     await signIn(EMAIL_PROVIDER_ID, {
@@ -79,7 +95,9 @@ export default async function LoginPage({
           <p className="text-muted text-sm leading-relaxed mt-2">
             {selectedTemplate
               ? t("Sign in to use the {name} template.", { name: selectedTemplate.title })
-              : t("Sign in by email, then connect your Instagram professional account.")}
+              : PASSWORD_LOGIN
+                ? t("Sign in to manage Instagram comment-to-DM campaigns.")
+                : t("Sign in by email, then connect your Instagram professional account.")}
           </p>
         </div>
 
@@ -97,7 +115,36 @@ export default async function LoginPage({
             </div>
           )}
 
-          {checkEmail ? (
+          {PASSWORD_LOGIN ? (
+            <form action={signInWithPassword} className="space-y-5">
+              <div className="space-y-2">
+                <label
+                  htmlFor="password"
+                  className="block text-sm font-medium text-foreground"
+                >
+                  {t("Password")}
+                </label>
+                <input
+                  id="password"
+                  name="password"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  className="w-full px-4 py-3 rounded bg-surface border border-border text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none transition-colors"
+                />
+                {params.error && (
+                  <p className="text-sm text-red-400">{t("Wrong password.")}</p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full inline-flex items-center justify-center gap-2 rounded bg-accent px-6 py-3.5 text-sm font-semibold text-white shadow-indigo-500/25 transition-all hover:shadow-indigo-500/30"
+              >
+                {t("Sign in")}
+              </button>
+            </form>
+          ) : checkEmail ? (
             <div className="text-center py-4">
               <h2 className="text-lg font-semibold mb-2">{t("Check your email")}</h2>
               <p className="text-sm text-muted">

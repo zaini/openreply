@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   calculateCtr,
   normalizeTopKeywords,
@@ -76,6 +76,13 @@ describe("tracked link messages", () => {
     expect(buildTrackedUrl("abc123", "https://manychat-alternative.com/")).toBe(
       "https://manychat-alternative.com/r/abc123"
     );
+  });
+
+  it("prefers TRACKED_LINK_BASE_URL over NEXTAUTH_URL", () => {
+    vi.stubEnv("NEXTAUTH_URL", "https://app.example.com");
+    vi.stubEnv("TRACKED_LINK_BASE_URL", "https://go.example.com/");
+    expect(buildTrackedUrl("abc123")).toBe("https://go.example.com/r/abc123");
+    vi.unstubAllEnvs();
   });
 });
 

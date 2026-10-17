@@ -5,7 +5,9 @@ import {
   summarizeDmStatuses,
 } from "../lib/tracking/analytics";
 import {
+  accountLinkBaseUrl,
   buildTrackedUrl,
+  normalizeLinkBaseUrl,
   extractFirstUrl,
   renderMessageWithTracking,
   replaceUrlWithTrackedPlaceholder,
@@ -83,6 +85,32 @@ describe("tracked link messages", () => {
     vi.stubEnv("TRACKED_LINK_BASE_URL", "https://go.example.com/");
     expect(buildTrackedUrl("abc123")).toBe("https://go.example.com/r/abc123");
     vi.unstubAllEnvs();
+  });
+
+  it("uses an account's own link domain over the instance default", () => {
+    vi.stubEnv("TRACKED_LINK_BASE_URL", "https://go.example.com");
+    const baseUrl = accountLinkBaseUrl({ trackedLinkBaseUrl: "https://go.brand.com" });
+    expect(buildTrackedUrl("abc123", baseUrl)).toBe("https://go.brand.com/r/abc123");
+    expect(
+      renderMessageWithTracking({
+        message: "Here: {link}",
+        trackedLinks: [{ slug: "abc123", destinationUrl: "https://brand.com" }],
+        baseUrl,
+      })
+    ).toBe("Here: https://go.brand.com/r/abc123");
+    expect(buildTrackedUrl("abc123", accountLinkBaseUrl({ trackedLinkBaseUrl: null }))).toBe(
+      "https://go.example.com/r/abc123"
+    );
+    vi.unstubAllEnvs();
+  });
+
+  it("normalizes a link domain to its origin", () => {
+    expect(normalizeLinkBaseUrl("go.brand.com")).toBe("https://go.brand.com");
+    expect(normalizeLinkBaseUrl(" https://go.brand.com/r/ ")).toBe("https://go.brand.com");
+    expect(normalizeLinkBaseUrl("")).toBeNull();
+    expect(normalizeLinkBaseUrl(null)).toBeNull();
+    expect(() => normalizeLinkBaseUrl("ftp://go.brand.com")).toThrow();
+    expect(() => normalizeLinkBaseUrl("not a url")).toThrow();
   });
 });
 

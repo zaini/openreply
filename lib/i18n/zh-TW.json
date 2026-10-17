@@ -496,5 +496,10 @@
   "← Campaigns": "← 返回活動列表",
   "Password": "密碼",
   "Wrong password.": "密碼錯誤。",
-  "Sign in": "登入"
+  "Sign in": "登入",
+  "Link domain": "連結網域",
+  "Default": "預設",
+  "Saving...": "正在儲存…",
+  "Save": "儲存",
+  "Could not save the link domain": "無法儲存連結網域"
 }

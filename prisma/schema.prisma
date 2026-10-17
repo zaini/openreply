@@ -139,6 +139,9 @@ model InstagramAccount {
   accessToken       String
   tokenExpiresAt    DateTime?
   webhookSubscribed Boolean  @default(false)
+  // Domain for this account's tracked /r/ links, so each brand's DMs show its
+  // own domain. Null falls back to TRACKED_LINK_BASE_URL, then NEXTAUTH_URL.
+  trackedLinkBaseUrl String?
   connectedAt       DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

@@ -51,6 +51,31 @@ export function renderMessageWithoutLink({
     .trim();
 }
 
+/**
+ * Validate a per-account link domain from the settings form: an http(s) URL,
+ * reduced to its origin. Returns null for an empty value (use the default) and
+ * throws on anything else that isn't a URL.
+ */
+export function normalizeLinkBaseUrl(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error("Link domain must be an http(s) URL");
+  }
+  return url.origin;
+}
+
+/**
+ * The base URL for an Instagram account's tracked links: its own domain when
+ * one is set, otherwise undefined so buildTrackedUrl uses the instance default.
+ */
+export function accountLinkBaseUrl(
+  account: { trackedLinkBaseUrl?: string | null } | null | undefined
+): string | undefined {
+  return account?.trackedLinkBaseUrl || undefined;
+}
+
 export function buildTrackedUrl(slug: string, baseUrl?: string) {
   const resolvedBaseUrl =
     baseUrl ??

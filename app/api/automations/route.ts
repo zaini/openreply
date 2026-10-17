@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { calculateCtr, normalizeTopKeywords } from "@/lib/tracking/analytics";
-import { buildTrackedUrl } from "@/lib/tracking/message";
+import { accountLinkBaseUrl, buildTrackedUrl } from "@/lib/tracking/message";
 import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import {
   buildInitialCampaignLinks,
@@ -144,7 +144,7 @@ export async function GET(request: NextRequest) {
     where: { workspaceId, ...accountFilter },
     include: {
       instagramAccount: {
-        select: { username: true, instagramId: true },
+        select: { username: true, instagramId: true, trackedLinkBaseUrl: true },
       },
       _count: {
         select: { dmLogs: true },
@@ -263,7 +263,10 @@ export async function GET(request: NextRequest) {
         ...automation,
         trackedLinks: automation.trackedLinks.map((link) => ({
           ...link,
-          trackedUrl: buildTrackedUrl(link.slug),
+          trackedUrl: buildTrackedUrl(
+            link.slug,
+            accountLinkBaseUrl(automation.instagramAccount)
+          ),
         })),
         reportUrl: automation.reportShareSlug
           ? buildReportUrl(automation.reportShareSlug)

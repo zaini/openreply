@@ -25,6 +25,7 @@ interface SettingsData {
       provider?: "META" | "ZERNIO";
       tokenExpiresAt: string | null;
       webhookSubscribed: boolean;
+      trackedLinkBaseUrl?: string | null;
     }
   >;
 }
@@ -61,6 +62,10 @@ export default function SettingsPage() {
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"ADMIN" | "MEMBER">("MEMBER");
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [linkDomainError, setLinkDomainError] = useState<{
+    accountId: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -92,6 +97,35 @@ export default function SettingsPage() {
       body: JSON.stringify({ instagramAccountId }),
     });
     window.location.reload();
+  }
+
+  async function saveLinkDomain(instagramAccountId: string, value: string) {
+    setBusy(`domain:${instagramAccountId}`);
+    setLinkDomainError(null);
+    const res = await fetch("/api/instagram/accounts", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instagramAccountId, trackedLinkBaseUrl: value }),
+    });
+    const payload = await res.json();
+    if (payload.success) {
+      setData((current) =>
+        current && {
+          ...current,
+          instagramAccounts: current.instagramAccounts.map((account) =>
+            account.id === instagramAccountId
+              ? { ...account, trackedLinkBaseUrl: payload.data.trackedLinkBaseUrl }
+              : account
+          ),
+        }
+      );
+    } else {
+      setLinkDomainError({
+        accountId: instagramAccountId,
+        message: payload.error ?? t("Could not save the link domain"),
+      });
+    }
+    setBusy(null);
   }
 
   async function inviteMember(event: React.FormEvent) {
@@ -195,7 +229,7 @@ export default function SettingsPage() {
                 key={account.id}
                 className="flex flex-col gap-3 rounded border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div>
+                <div className="min-w-0 flex-1">
                   <p className="text-sm font-semibold text-foreground">
                     @{account.username}
                   </p>
@@ -206,6 +240,36 @@ export default function SettingsPage() {
                       : t("not available")}</>}{" "}
                     · {account.webhookSubscribed ? t("Webhook ready") : t("Webhook pending")}
                   </p>
+                  <form
+                    key={account.trackedLinkBaseUrl ?? ""}
+                    className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const input = event.currentTarget.elements.namedItem("linkDomain") as HTMLInputElement;
+                      saveLinkDomain(account.id, input.value);
+                    }}
+                  >
+                    <label className="text-xs text-muted shrink-0" htmlFor={`link-domain-${account.id}`}>
+                      {t("Link domain")}
+                    </label>
+                    <input
+                      id={`link-domain-${account.id}`}
+                      name="linkDomain"
+                      defaultValue={account.trackedLinkBaseUrl ?? ""}
+                      placeholder={t("Default")}
+                      className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy === `domain:${account.id}`}
+                      className="rounded border border-border px-3 py-1 text-xs font-medium hover:bg-surface disabled:opacity-50"
+                    >
+                      {busy === `domain:${account.id}` ? t("Saving...") : t("Save")}
+                    </button>
+                  </form>
+                  {linkDomainError?.accountId === account.id && (
+                    <p className="mt-1 text-xs text-error">{linkDomainError.message}</p>
+                  )}
                 </div>
                 <button
                   onClick={() => disconnectInstagram(account.id)}

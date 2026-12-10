@@ -306,6 +306,55 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       continue;
     }
 
+    // One reply per person per campaign. Someone who keeps commenting the
+    // keyword (often in a back-and-forth thread under our own public reply)
+    // already has the link, so a new comment from them is logged and skipped
+    // rather than answered again. Earlier attempts that failed outright don't
+    // count, so a person whose first reply never went out can still get one.
+    // A comment skipped this way is checked again if it comes back (e.g. from
+    // the comment sweep), so it stays skipped instead of slipping through.
+    if (!existingLog || existingLog.status === "SKIPPED_DEDUP") {
+      const earlierReply = await prisma.dmLog.findFirst({
+        where: {
+          automationId: automation.id,
+          commenterId,
+          commentId: { not: commentId },
+          OR: [
+            { status: { in: ["SENT", "PENDING"] } },
+            { publicReplySentAt: { not: null } },
+            { dmDeliveryUnconfirmed: true },
+            { publicReplyDeliveryUnconfirmed: true },
+          ],
+        },
+        select: { id: true },
+      });
+      if (earlierReply) {
+        const skipped = {
+          status: "SKIPPED_DEDUP" as const,
+          matchedKeyword: matchResult.matchedKeyword,
+          errorMessage:
+            "Already replied to this person for this campaign; one reply per person",
+        };
+        await prisma.dmLog.upsert({
+          where: {
+            automationId_commentId: { automationId: automation.id, commentId },
+          },
+          update: skipped,
+          create: {
+            workspaceId: automation.workspaceId,
+            automationId: automation.id,
+            instagramAccountId: automation.instagramAccountId,
+            commenterId,
+            commenterName,
+            commentText,
+            commentId,
+            ...skipped,
+          },
+        });
+        continue;
+      }
+    }
+
     if (!hasInstagramCredentials(automation.instagramAccount)) {
       await prisma.dmLog.upsert({
         where: {

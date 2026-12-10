@@ -229,9 +229,13 @@ beforeEach(() => {
   // check (keyed on status SENT) and the postback's name lookup. Only the
   // latter should resolve by default, or every comment would look like a
   // duplicate of an already-answered one.
+  // The one-reply-per-person check (keyed on OR) finds no earlier reply by
+  // default either.
   mockPrisma.dmLog.findFirst.mockImplementation(
-    async (args: { where?: { status?: string } } = {}) =>
-      args.where?.status === "SENT" ? null : { commenterName: "commenter_user" }
+    async (args: { where?: { status?: string; OR?: unknown } } = {}) =>
+      args.where?.status === "SENT" || args.where?.OR
+        ? null
+        : { commenterName: "commenter_user" }
   );
   mockPrisma.dmLog.upsert.mockResolvedValue({});
   mockPrisma.dmLog.update.mockResolvedValue({});
@@ -863,13 +867,70 @@ describe("DM Worker — Full Pipeline", () => {
   });
 });
 
+describe("DM Worker — one reply per person", () => {
+  function earlierReplyExists() {
+    mockPrisma.dmLog.findFirst.mockImplementation(
+      async (args: { where?: { status?: string; OR?: unknown } } = {}) =>
+        args.where?.OR
+          ? { id: "earlier_log" }
+          : args.where?.status === "SENT"
+            ? null
+            : { commenterName: "commenter_user" }
+    );
+  }
+
+  it("skips a new comment from someone this campaign already replied to", async () => {
+    earlierReplyExists();
+    const processor = getProcessor();
+    await processor(createMockJob());
+
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ status: "SKIPPED_DEDUP" }),
+        update: expect.objectContaining({ status: "SKIPPED_DEDUP" }),
+      })
+    );
+  });
+
+  it("looks only at this campaign, this person and other comments", async () => {
+    const processor = getProcessor();
+    await processor(createMockJob());
+
+    const personCheck = mockPrisma.dmLog.findFirst.mock.calls.find(
+      ([args]) => args?.where?.OR
+    );
+    expect(personCheck?.[0].where).toMatchObject({
+      automationId: mockAutomation.id,
+      commenterId: "commenter_999",
+      commentId: { not: "comment_555" },
+    });
+    expect(mockSendPrivateReply).toHaveBeenCalled();
+  });
+
+  it("keeps a comment skipped when it is processed again", async () => {
+    earlierReplyExists();
+    mockPrisma.dmLog.findUnique.mockResolvedValue({
+      id: "this_log",
+      status: "SKIPPED_DEDUP",
+    });
+    const processor = getProcessor();
+    await processor(createMockJob());
+
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+});
+
 describe("DM Worker — one private reply per comment", () => {
   it("should skip a campaign when another already used the comment's private reply", async () => {
     mockPrisma.dmLog.findFirst.mockImplementation(
-      async (args: { where?: { status?: string } } = {}) =>
-        args.where?.status === "SENT"
-          ? { automation: { name: "openreply 1" } }
-          : { commenterName: "commenter_user" }
+      async (args: { where?: { status?: string; OR?: unknown } } = {}) =>
+        args.where?.OR
+          ? null
+          : args.where?.status === "SENT"
+            ? { automation: { name: "openreply 1" } }
+            : { commenterName: "commenter_user" }
     );
 
     const processor = getProcessor();

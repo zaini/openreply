@@ -922,6 +922,70 @@ describe("DM Worker — one reply per person", () => {
   });
 });
 
+describe("DM Worker — one reply per thread", () => {
+  function threadAnswered(answered: boolean) {
+    mockPrisma.dmLog.findFirst.mockImplementation(
+      async (args: { where?: { status?: string; OR?: unknown; AND?: unknown } } = {}) =>
+        args.where?.AND
+          ? answered
+            ? { id: "thread_log" }
+            : null
+          : args.where?.status === "SENT" || args.where?.OR
+            ? null
+            : { commenterName: "commenter_user" }
+    );
+  }
+
+  it("skips a reply in a thread we already answered", async () => {
+    threadAnswered(true);
+    const processor = getProcessor();
+    await processor(createMockJob({ ...mockJobData, parentCommentId: "top_comment_1" }));
+
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          status: "SKIPPED_DEDUP",
+          threadId: "top_comment_1",
+          errorMessage: expect.stringContaining("one reply per thread"),
+        }),
+      })
+    );
+  });
+
+  it("answers the first reply in a thread and records the thread", async () => {
+    threadAnswered(false);
+    const processor = getProcessor();
+    await processor(createMockJob({ ...mockJobData, parentCommentId: "top_comment_1" }));
+
+    const threadCheck = mockPrisma.dmLog.findFirst.mock.calls.find(
+      ([args]) => args?.where?.AND
+    );
+    expect(threadCheck?.[0].where).toMatchObject({
+      automationId: mockAutomation.id,
+      commentId: { not: "comment_555" },
+      AND: [{ OR: [{ threadId: "top_comment_1" }, { commentId: "top_comment_1" }] }, expect.anything()],
+    });
+    expect(mockPrisma.dmLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ threadId: "top_comment_1" }),
+      })
+    );
+    expect(mockSendPrivateReply).toHaveBeenCalled();
+  });
+
+  it("doesn't run the thread check for a top-level comment", async () => {
+    threadAnswered(true);
+    const processor = getProcessor();
+    await processor(createMockJob());
+
+    expect(
+      mockPrisma.dmLog.findFirst.mock.calls.some(([args]) => args?.where?.AND)
+    ).toBe(false);
+    expect(mockSendPrivateReply).toHaveBeenCalled();
+  });
+});
+
 describe("DM Worker — one private reply per comment", () => {
   it("should skip a campaign when another already used the comment's private reply", async () => {
     mockPrisma.dmLog.findFirst.mockImplementation(

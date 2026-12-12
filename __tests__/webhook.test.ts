@@ -59,6 +59,18 @@ describe("verifyWebhookSignature", () => {
   });
 });
 
+describe("parseCommentEvents thread replies", () => {
+  it("carries parent_id as parentCommentId", () => {
+    const payload = {
+      object: "instagram",
+      entry: [{ id: "acct_1", time: 1, changes: [{ field: "comments", value: {
+        id: "reply_1", text: "hi", from: { id: "user_1", username: "u" },
+        media: { id: "media_1" }, parent_id: "top_1" } }] }],
+    };
+    expect(parseCommentEvents(payload)[0].parentCommentId).toBe("top_1");
+  });
+});
+
 describe("parseCommentEvents", () => {
   it("should parse a valid comment event", () => {
     const payload = {

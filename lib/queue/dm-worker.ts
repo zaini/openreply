@@ -233,7 +233,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     commenterName,
     mediaId,
     originalMediaId,
+    parentCommentId,
   } = job.data;
+  // Replies in a thread share the top-level comment's id as their thread.
+  const threadId = parentCommentId ?? commentId;
   const requeueAttempt = job.data.requeueAttempt ?? 0;
 
   const automations = await prisma.automation.findMany({
@@ -306,34 +309,57 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       continue;
     }
 
-    // One reply per person per campaign. Someone who keeps commenting the
+    // One reply per person per campaign, and one per thread. Someone who keeps commenting the
     // keyword (often in a back-and-forth thread under our own public reply)
     // already has the link, so a new comment from them is logged and skipped
     // rather than answered again. Earlier attempts that failed outright don't
     // count, so a person whose first reply never went out can still get one.
     // A comment skipped this way is checked again if it comes back (e.g. from
     // the comment sweep), so it stays skipped instead of slipping through.
+    // Likewise a thread (a top-level comment and the replies under it) gets at
+    // most one reply: once we've answered the top-level comment or anyone in
+    // its replies, other people arguing in that thread are left alone.
     if (!existingLog || existingLog.status === "SKIPPED_DEDUP") {
+      const replied = [
+        { status: { in: ["SENT" as const, "PENDING" as const] } },
+        { publicReplySentAt: { not: null } },
+        { dmDeliveryUnconfirmed: true },
+        { publicReplyDeliveryUnconfirmed: true },
+      ];
       const earlierReply = await prisma.dmLog.findFirst({
         where: {
           automationId: automation.id,
           commenterId,
           commentId: { not: commentId },
-          OR: [
-            { status: { in: ["SENT", "PENDING"] } },
-            { publicReplySentAt: { not: null } },
-            { dmDeliveryUnconfirmed: true },
-            { publicReplyDeliveryUnconfirmed: true },
-          ],
+          OR: replied,
         },
         select: { id: true },
       });
-      if (earlierReply) {
+      // Only a reply can follow an earlier answer in its thread; a top-level
+      // comment starts its own.
+      const earlierInThread =
+        !earlierReply && parentCommentId
+          ? await prisma.dmLog.findFirst({
+              where: {
+                automationId: automation.id,
+                commentId: { not: commentId },
+                AND: [
+                  // Older logs have no threadId: match the top-level comment itself.
+                  { OR: [{ threadId }, { commentId: threadId }] },
+                  { OR: replied },
+                ],
+              },
+              select: { id: true },
+            })
+          : null;
+      if (earlierReply || earlierInThread) {
         const skipped = {
           status: "SKIPPED_DEDUP" as const,
           matchedKeyword: matchResult.matchedKeyword,
-          errorMessage:
-            "Already replied to this person for this campaign; one reply per person",
+          threadId,
+          errorMessage: earlierReply
+            ? "Already replied to this person for this campaign; one reply per person"
+            : "Already replied in this comment thread; one reply per thread",
         };
         await prisma.dmLog.upsert({
           where: {
@@ -430,6 +456,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           commenterName,
           commentText,
           commentId,
+          threadId,
           matchedKeyword: matchResult.matchedKeyword,
           status: "PENDING",
           attempts: job.attemptsMade + 1,
@@ -441,6 +468,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           automationId_commentId: { automationId: automation.id, commentId },
         },
         data: {
+          threadId,
           status: "PENDING",
           attempts: job.attemptsMade + 1,
           matchedKeyword: matchResult.matchedKeyword,

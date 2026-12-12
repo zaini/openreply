@@ -236,6 +236,9 @@ model DmLog {
   commenterName String?
   commentText   String
   commentId     String
+  // The thread the comment belongs to: the top-level comment's id (its own id
+  // when it is top-level). Used to reply at most once per thread.
+  threadId      String?
   matchedKeyword String?
   status        DmStatus @default(PENDING)
   attempts      Int      @default(0)
@@ -258,6 +261,7 @@ model DmLog {
   instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
 
   @@unique([automationId, commentId])
+  @@index([automationId, threadId])
   @@index([workspaceId])
   @@index([automationId])
   @@index([instagramAccountId])
